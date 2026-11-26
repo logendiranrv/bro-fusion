@@ -1,47 +1,87 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import api from '../../utils/api';
+import { supabase } from '../../services/supabase';
 
 export const registerUser = createAsyncThunk('auth/register', async (userData, thunkAPI) => {
   try {
-    const response = await api.post('/auth/register', userData);
-    if (response.data.token) {
-      localStorage.setItem('token', response.data.token);
+    if (!supabase) {
+      return thunkAPI.rejectWithValue('Connect Supabase in Admin Settings to enable user accounts');
     }
-    return response.data;
+    const { data, error } = await supabase.auth.signUp({
+      email: userData.email,
+      password: userData.password,
+      options: {
+        data: { name: userData.name, phone: userData.phone },
+      },
+    });
+    if (error) throw error;
+    const user = data.user
+      ? {
+          id: data.user.id,
+          email: data.user.email,
+          name: data.user.user_metadata?.name || userData.name,
+          phone: data.user.user_metadata?.phone || userData.phone,
+        }
+      : null;
+    if (data.session?.access_token) {
+      localStorage.setItem('token', data.session.access_token);
+    }
+    return { user, token: data.session?.access_token || null };
   } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Registration failed');
+    return thunkAPI.rejectWithValue(error.message || 'Registration failed');
   }
 });
 
 export const loginUser = createAsyncThunk('auth/login', async (userData, thunkAPI) => {
   try {
-    const response = await api.post('/auth/login', userData);
-    if (response.data.token) {
-      localStorage.setItem('token', response.data.token);
+    if (!supabase) {
+      return thunkAPI.rejectWithValue('Connect Supabase in Admin Settings to enable user login');
     }
-    return response.data;
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: userData.email,
+      password: userData.password,
+    });
+    if (error) throw error;
+    const user = data.user
+      ? {
+          id: data.user.id,
+          email: data.user.email,
+          name: data.user.user_metadata?.name || data.user.email,
+          phone: data.user.user_metadata?.phone || '',
+        }
+      : null;
+    if (data.session?.access_token) {
+      localStorage.setItem('token', data.session.access_token);
+    }
+    return { user, token: data.session?.access_token || null };
   } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Login failed');
+    return thunkAPI.rejectWithValue(error.message || 'Login failed');
   }
 });
 
 export const fetchMe = createAsyncThunk('auth/fetchMe', async (_, thunkAPI) => {
   try {
-    const response = await api.get('/auth/me');
-    return response.data;
+    if (!supabase) return { user: null };
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data?.user) return { user: null };
+    return {
+      user: {
+        id: data.user.id,
+        email: data.user.email,
+        name: data.user.user_metadata?.name || data.user.email,
+        phone: data.user.user_metadata?.phone || '',
+      },
+    };
   } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Failed to fetch user');
+    return thunkAPI.rejectWithValue(error.message || 'Failed to fetch user');
   }
 });
 
-export const logoutUser = createAsyncThunk('auth/logout', async (_, thunkAPI) => {
-  try {
-    await api.post('/auth/logout');
-    localStorage.removeItem('token');
-    return null;
-  } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Logout failed');
+export const logoutUser = createAsyncThunk('auth/logout', async () => {
+  if (supabase) {
+    await supabase.auth.signOut().catch(() => {});
   }
+  localStorage.removeItem('token');
+  return null;
 });
 
 const initialState = {
@@ -61,7 +101,6 @@ const authSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      // Register
       .addCase(registerUser.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -75,7 +114,6 @@ const authSlice = createSlice({
         state.loading = false;
         state.error = action.payload;
       })
-      // Login
       .addCase(loginUser.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -89,7 +127,6 @@ const authSlice = createSlice({
         state.loading = false;
         state.error = action.payload;
       })
-      // Fetch Me
       .addCase(fetchMe.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -98,13 +135,10 @@ const authSlice = createSlice({
         state.loading = false;
         state.user = action.payload.user;
       })
-      .addCase(fetchMe.rejected, (state, action) => {
+      .addCase(fetchMe.rejected, (state) => {
         state.loading = false;
         state.user = null;
-        state.token = null;
-        localStorage.removeItem('token');
       })
-      // Logout
       .addCase(logoutUser.fulfilled, (state) => {
         state.user = null;
         state.token = null;

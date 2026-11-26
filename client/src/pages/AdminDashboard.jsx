@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useNavigate } from 'react-router-dom';
-import api from '../utils/api';
 import toast from 'react-hot-toast';
 import {
   FaTrash,
@@ -12,13 +10,11 @@ import {
   FaCog,
   FaCloudUploadAlt,
   FaTimes,
-  FaCheck,
-  FaExternalLinkAlt,
   FaLock,
   FaShoppingBag,
   FaSearch,
 } from 'react-icons/fa';
-import { updateSetting, fetchSettings } from '../store/slices/settingsSlice';
+import { fetchSettings } from '../store/slices/settingsSlice';
 import { sanitizeWhatsAppNumber } from '../utils/whatsapp';
 import {
   isSupabaseConfigured,
@@ -27,6 +23,7 @@ import {
   supabaseDeleteProduct,
   supabaseGetCategories,
   supabaseCreateCategory,
+  supabaseDeleteCategory,
   supabaseGetOrders,
   supabaseUpdateOrderStatus,
   supabaseGetSettings,
@@ -88,9 +85,7 @@ const saveStoredProducts = (prods) => {
 };
 
 export default function AdminDashboard() {
-  const navigate = useNavigate();
   const dispatch = useDispatch();
-  const { user } = useSelector((state) => state.auth);
   const { settings } = useSelector((state) => state.settings || { settings: {} });
 
   // Admin access state
@@ -172,7 +167,7 @@ export default function AdminDashboard() {
       const localProds = getStoredProducts();
 
       if (supabaseActive) {
-        const [prodData, catData, ordersData, settingsData] = await Promise.all([
+        const [prodData, catData, ordersData] = await Promise.all([
           supabaseGetProducts().catch(() => localProds),
           supabaseGetCategories().catch(() => localCats),
           supabaseGetOrders().catch(() => []),
@@ -183,23 +178,11 @@ export default function AdminDashboard() {
         setOrders(ordersData || []);
         if (catData?.length > 0 && !category) setCategory(catData[0]._id);
       } else {
-        // Fallback to Express API with local fallback
-        try {
-          const [prodRes, catRes, ordersRes] = await Promise.all([
-            api.get('/products').catch(() => ({ data: { products: localProds } })),
-            api.get('/categories').catch(() => ({ data: { categories: localCats } })),
-            api.get('/orders').catch(() => ({ data: { orders: [] } })),
-          ]);
-          const finalCats = catRes.data?.categories?.length ? catRes.data.categories : localCats;
-          const finalProds = prodRes.data?.products?.length ? prodRes.data.products : localProds;
-          setProducts(finalProds);
-          setCategories(finalCats);
-          setOrders(ordersRes.data?.orders || []);
-          if (finalCats.length > 0 && !category) setCategory(finalCats[0]._id);
-        } catch {
-          setCategories(localCats);
-          setProducts(localProds);
-        }
+        const localOrders = JSON.parse(localStorage.getItem('bro_orders') || '[]');
+        setCategories(localCats);
+        setProducts(localProds);
+        setOrders(localOrders);
+        if (localCats.length > 0 && !category) setCategory(localCats[0]._id);
       }
     } catch (err) {
       console.warn('Fetch fallback to local:', err);
@@ -338,15 +321,13 @@ export default function AdminDashboard() {
       setProducts(updatedProds);
       saveStoredProducts(updatedProds);
 
-      // 2. Also try backend/Supabase asynchronously
-      try {
-        if (supabaseActive) {
+      // 2. Save to Supabase if configured
+      if (supabaseActive) {
+        try {
           await supabaseCreateProduct(productPayload);
-        } else {
-          await api.post('/products', productPayload);
+        } catch (err) {
+          console.warn('Supabase sync deferred, saved locally:', err.message);
         }
-      } catch (err) {
-        console.warn('Backend sync deferred, saved locally:', err.message);
       }
 
       toast.success('🎉 Product added successfully!');
@@ -377,8 +358,6 @@ export default function AdminDashboard() {
 
       if (supabaseActive) {
         await supabaseDeleteProduct(id).catch(console.warn);
-      } else {
-        await api.delete(`/products/${id}`).catch(console.warn);
       }
       toast.success('Product deleted');
     } catch (err) {
@@ -404,15 +383,13 @@ export default function AdminDashboard() {
     if (!category) setCategory(newCat._id);
     setNewCategoryName('');
 
-    // 2. Try Supabase or Express in background
-    try {
-      if (supabaseActive) {
+    // 2. Sync to Supabase if configured
+    if (supabaseActive) {
+      try {
         await supabaseCreateCategory(catName);
-      } else {
-        await api.post('/categories', { name: catName });
+      } catch (err) {
+        console.warn('Supabase sync deferred, saved locally:', err.message);
       }
-    } catch (err) {
-      console.warn('Backend sync deferred, saved locally:', err.message);
     }
 
     toast.success(`Category "${catName}" created successfully!`);
@@ -423,12 +400,10 @@ export default function AdminDashboard() {
     const updated = categories.filter((c) => c._id !== id);
     setCategories(updated);
     saveStoredCategories(updated);
-    try {
-      if (!supabaseActive) {
-        await api.delete(`/categories/${id}`).catch(console.warn);
-      }
-    } catch (err) {
-      console.warn('Backend delete deferred:', err.message);
+    if (supabaseActive) {
+      await supabaseDeleteCategory(id).catch((err) => {
+        console.warn('Supabase delete deferred:', err.message);
+      });
     }
     toast.success('Category removed');
   };
@@ -439,11 +414,10 @@ export default function AdminDashboard() {
       if (supabaseActive) {
         await supabaseUpdateOrderStatus(orderId, newStatus, courier, tracking);
       } else {
-        await api.put(`/orders/${orderId}/status`, {
-          status: newStatus,
-          courierService: courier,
-          trackingId: tracking,
-        });
+        const localOrders = JSON.parse(localStorage.getItem('bro_orders') || '[]').map((o) =>
+          (o.id || o._id) === orderId ? { ...o, status: newStatus } : o
+        );
+        localStorage.setItem('bro_orders', JSON.stringify(localOrders));
       }
       toast.success('Order status updated!');
       fetchData();
@@ -456,14 +430,20 @@ export default function AdminDashboard() {
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     try {
+      const localSettings = JSON.parse(localStorage.getItem('bro_fusion_settings') || '{}');
+      localStorage.setItem(
+        'bro_fusion_settings',
+        JSON.stringify({
+          ...localSettings,
+          whatsappNumber: whatsappNumberInput,
+          upiId: upiIdInput,
+          storeName: storeNameInput,
+        })
+      );
       if (supabaseActive) {
         await supabaseUpdateSetting('whatsappNumber', whatsappNumberInput);
         await supabaseUpdateSetting('upiId', upiIdInput);
         await supabaseUpdateSetting('storeName', storeNameInput);
-      } else {
-        await api.post('/settings', { key: 'whatsappNumber', value: whatsappNumberInput }).catch(console.warn);
-        await api.post('/settings', { key: 'upiId', value: upiIdInput }).catch(console.warn);
-        await api.post('/settings', { key: 'storeName', value: storeNameInput }).catch(console.warn);
       }
       toast.success('Store & WhatsApp settings updated!');
     } catch (err) {
@@ -492,16 +472,12 @@ export default function AdminDashboard() {
     if (!logoFile) return toast.error('Please choose a logo image first');
     setIsUploadingLogo(true);
     try {
+      const res = await uploadImageFile(logoFile, 'products');
       if (supabaseActive) {
-        const res = await uploadImageFile(logoFile, 'products');
         await supabaseUpdateSetting('logoUrl', res.url);
       } else {
-        const formData = new FormData();
-        formData.append('image', logoFile);
-        const res = await api.post('/upload', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-        await api.post('/settings', { key: 'logoUrl', value: res.data.url });
+        const localSettings = JSON.parse(localStorage.getItem('bro_fusion_settings') || '{}');
+        localStorage.setItem('bro_fusion_settings', JSON.stringify({ ...localSettings, logoUrl: res.url }));
       }
       toast.success('Brand logo updated successfully!');
       setLogoFile(null);
@@ -569,7 +545,7 @@ export default function AdminDashboard() {
                   : 'bg-[#F5EDE3] text-[#B88E28] border border-[#E5D9CB]'
               }`}
             >
-              {supabaseActive ? '⚡ Supabase Active' : '💾 Local & Express Mode'}
+              {supabaseActive ? '⚡ Supabase Active' : '⚡ Supabase Ready (Local Mode)'}
             </span>
           </div>
           <p className="text-[#7A6451] text-xs sm:text-sm mt-1">

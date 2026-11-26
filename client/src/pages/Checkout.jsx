@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, Link } from 'react-router-dom';
 import { clearCart } from '../store/slices/cartSlice';
-import api from '../utils/api';
 import toast from 'react-hot-toast';
 import { FaWhatsapp, FaCheckCircle, FaCopy, FaArrowLeft } from 'react-icons/fa';
 import { generateOrderWhatsAppUrl } from '../utils/whatsapp';
@@ -99,7 +98,9 @@ export default function Checkout() {
             totalPrice,
             paymentMethod,
           });
-          if (createdOrder?.id) {
+          if (createdOrder?.orderNumber) {
+            orderIdStr = createdOrder.orderNumber;
+          } else if (createdOrder?.id) {
             orderIdStr = createdOrder.id.slice(0, 8).toUpperCase();
           }
         } catch (supaErr) {
@@ -107,23 +108,30 @@ export default function Checkout() {
         }
       }
 
-      // Also try local API if server is alive
-      if (!createdOrder) {
-        try {
-          const res = await api.post('/orders', {
-            orderItems,
-            shippingAddress,
-            paymentMethod,
-            itemsPrice,
-            shippingPrice,
-            totalPrice,
-          });
-          if (res.data?.order?._id) {
-            orderIdStr = res.data.order._id.slice(-6).toUpperCase();
-          }
-        } catch (apiErr) {
-          console.warn('Local API order creation fallback:', apiErr);
-        }
+      // Save order locally for tracking fallback
+      try {
+        const localOrders = JSON.parse(localStorage.getItem('bro_orders') || '[]');
+        localOrders.unshift({
+          _id: orderIdStr,
+          order_number: orderIdStr,
+          customer_name: name,
+          customer_phone: phone,
+          address,
+          city,
+          state: stateName,
+          pincode,
+          items: orderItems,
+          orderItems,
+          shippingAddress,
+          total_price: totalPrice,
+          totalPrice,
+          paymentMethod,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        });
+        localStorage.setItem('bro_orders', JSON.stringify(localOrders));
+      } catch (e) {
+        console.warn('Local order save notice:', e);
       }
 
       // Generate structured WhatsApp message

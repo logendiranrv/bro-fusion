@@ -6,25 +6,11 @@ import ProductCard from '../components/ProductCard';
 
 export default function Wishlist() {
   const dispatch = useDispatch();
-  const { user } = useSelector((state) => state.auth);
   const { items: wishlistItems, loading } = useSelector((state) => state.wishlist);
 
   useEffect(() => {
-    if (user) {
-      dispatch(fetchWishlist());
-    }
-  }, [user, dispatch]);
-
-  if (!user) {
-    return (
-      <div className="max-w-md mx-auto my-24 px-4 text-center">
-        <h2 className="text-2xl font-bold text-[#2F1D15] mb-4 font-['Syne']">Please log in to view your wishlist</h2>
-        <Link to="/login" className="gold-gradient-btn py-2.5 px-6 rounded-full inline-block text-xs uppercase tracking-wider shadow">
-          Login
-        </Link>
-      </div>
-    );
-  }
+    dispatch(fetchWishlist());
+  }, [dispatch]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -47,7 +33,7 @@ export default function Wishlist() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
           {wishlistItems.map((product) => {
             if (!product) return null;
-            return <ProductCard key={product._id} product={product} />;
+            return <ProductCard key={product._id || product.id} product={product} />;
           })}
         </div>
       )}

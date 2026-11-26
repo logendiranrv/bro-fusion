@@ -1,51 +1,59 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import api from '../../utils/api';
 import {
   isSupabaseConfigured,
   supabaseGetSettings,
   supabaseUpdateSetting,
 } from '../../services/supabase';
 
-// Fetch all settings
-export const fetchSettings = createAsyncThunk('settings/fetchSettings', async (_, thunkAPI) => {
+const SETTINGS_STORAGE_KEY = 'bro_fusion_settings';
+
+const loadLocalSettings = () => {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const saveLocalSettings = (settings) => {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch (e) {
+    console.warn(e);
+  }
+};
+
+export const fetchSettings = createAsyncThunk('settings/fetchSettings', async () => {
   try {
     if (isSupabaseConfigured()) {
       const settings = await supabaseGetSettings();
+      saveLocalSettings(settings);
       return settings;
     }
-    const response = await api.get('/settings');
-    return response.data.settings;
   } catch (error) {
-    try {
-      const response = await api.get('/settings');
-      return response.data.settings;
-    } catch {
-      return thunkAPI.rejectWithValue(error.message || 'Failed to fetch settings');
-    }
+    console.warn('Supabase settings fallback to local:', error.message);
   }
+  return loadLocalSettings();
 });
 
-// Update or create a single setting
-export const updateSetting = createAsyncThunk('settings/updateSetting', async ({ key, value }, thunkAPI) => {
-  try {
-    if (isSupabaseConfigured()) {
-      await supabaseUpdateSetting(key, value);
-      return { key, value };
-    }
-    await api.post('/settings', { key, value });
-    return { key, value };
-  } catch (error) {
+export const updateSetting = createAsyncThunk('settings/updateSetting', async ({ key, value }) => {
+  const current = loadLocalSettings();
+  const updated = { ...current, [key]: value };
+  saveLocalSettings(updated);
+
+  if (isSupabaseConfigured()) {
     try {
-      await api.post('/settings', { key, value });
-      return { key, value };
-    } catch {
-      return thunkAPI.rejectWithValue(error.message || 'Failed to update setting');
+      await supabaseUpdateSetting(key, value);
+    } catch (error) {
+      console.warn('Supabase updateSetting fallback:', error.message);
     }
   }
+  return { key, value };
 });
 
 const initialState = {
-  settings: {},
+  settings: loadLocalSettings(),
   loading: false,
   error: null,
 };
@@ -56,22 +64,19 @@ const settingsSlice = createSlice({
   reducers: {},
   extraReducers: (builder) => {
     builder
-      // Fetch Settings
       .addCase(fetchSettings.pending, (state) => {
         state.loading = true;
-        state.error = null;
       })
       .addCase(fetchSettings.fulfilled, (state, action) => {
         state.loading = false;
         state.settings = action.payload || {};
       })
-      .addCase(fetchSettings.rejected, (state, action) => {
+      .addCase(fetchSettings.rejected, (state) => {
         state.loading = false;
-        state.error = action.payload;
       })
-      // Update Setting
       .addCase(updateSetting.fulfilled, (state, action) => {
-        state.settings[action.payload.key] = action.payload.value;
+        const { key, value } = action.payload;
+        state.settings[key] = value;
       });
   },
 });

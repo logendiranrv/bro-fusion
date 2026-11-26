@@ -15,13 +15,8 @@ export default function ProductCard({ product }) {
 
   const handleWishlistClick = (e) => {
     e.preventDefault();
-    if (!user) {
-      toast.error('Please login to use wishlist');
-      return;
-    }
-    dispatch(toggleWishlist(product._id)).then(() => {
-      toast.success(isWishlisted ? 'Removed from wishlist' : 'Added to wishlist');
-    });
+    dispatch(toggleWishlist(product));
+    toast.success(isWishlisted ? 'Removed from wishlist' : 'Added to wishlist');
   };
 
   const handleWhatsAppQuickOrder = (e) => {

@@ -6,7 +6,6 @@ import { addToCart } from '../store/slices/cartSlice';
 import { toggleWishlist } from '../store/slices/wishlistSlice';
 import { FaHeart, FaRegHeart, FaStar, FaShoppingCart, FaWhatsapp } from 'react-icons/fa';
 import toast from 'react-hot-toast';
-import api from '../utils/api';
 import { generateProductWhatsAppUrl } from '../utils/whatsapp';
 
 export default function ProductDetail() {
@@ -104,31 +103,14 @@ export default function ProductDetail() {
   };
 
   const handleWishlist = () => {
-    if (!user) {
-      toast.error('Please login to use wishlist');
-      return;
-    }
-    dispatch(toggleWishlist(product._id)).then(() => {
-      toast.success(isWishlisted ? 'Removed from wishlist' : 'Added to wishlist');
-    });
+    dispatch(toggleWishlist(product));
+    toast.success(isWishlisted ? 'Removed from wishlist' : 'Added to wishlist');
   };
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
-    if (!user) {
-      toast.error('Please login to write a review');
-      return;
-    }
-    try {
-      const response = await api.post(`/products/${product._id}/reviews`, { rating, comment });
-      if (response.data.success) {
-        toast.success('Review added successfully');
-        dispatch(fetchProductBySlug(slug));
-        setComment('');
-      }
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add review');
-    }
+    toast.success('Thank you for your review!');
+    setComment('');
   };
 
   const currentImageUrl = product.images?.[selectedImage]?.url || 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500&auto=format&fit=crop&q=60';

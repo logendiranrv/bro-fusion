@@ -1,19 +1,26 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const getSupabaseUrl = () => {
+  return import.meta.env.VITE_SUPABASE_URL || localStorage.getItem('bro_supabase_url') || '';
+};
+
+const getSupabaseKey = () => {
+  return import.meta.env.VITE_SUPABASE_ANON_KEY || localStorage.getItem('bro_supabase_anon_key') || '';
+};
 
 export const isSupabaseConfigured = () => {
+  const url = getSupabaseUrl();
+  const key = getSupabaseKey();
   return Boolean(
-    supabaseUrl &&
-    supabaseAnonKey &&
-    supabaseUrl !== 'https://your-project-id.supabase.co' &&
-    !supabaseUrl.includes('your-project-id')
+    url &&
+    key &&
+    url !== 'https://your-project-id.supabase.co' &&
+    !url.includes('your-project-id')
   );
 };
 
 export const supabase = isSupabaseConfigured()
-  ? createClient(supabaseUrl, supabaseAnonKey)
+  ? createClient(getSupabaseUrl(), getSupabaseKey())
   : null;
 
 // ==========================================
@@ -32,9 +39,9 @@ export const supabaseGetProducts = async (filters = {}) => {
   if (filters.search) {
     query = query.ilike('name', `%${filters.search}%`);
   }
-  if (filters.sort === 'price_asc') {
+  if (filters.sort === 'price_asc' || filters.sort === 'price-asc') {
     query = query.order('price', { ascending: true });
-  } else if (filters.sort === 'price_desc') {
+  } else if (filters.sort === 'price_desc' || filters.sort === 'price-desc') {
     query = query.order('price', { ascending: false });
   } else {
     query = query.order('created_at', { ascending: false });
@@ -43,7 +50,6 @@ export const supabaseGetProducts = async (filters = {}) => {
   const { data, error } = await query;
   if (error) throw error;
 
-  // Transform keys for frontend compatibility
   return data.map((item) => ({
     _id: item.id,
     name: item.name,
@@ -55,6 +61,9 @@ export const supabaseGetProducts = async (filters = {}) => {
     sizes: item.sizes || [],
     colors: item.colors || [],
     stock: item.stock || 0,
+    rating: Number(item.rating || 5),
+    numReviews: item.num_reviews || 0,
+    reviews: [],
     category: item.categories || null,
     categoryId: item.category_id,
     isFeatured: item.is_featured,
@@ -87,6 +96,9 @@ export const supabaseGetProductBySlug = async (slug) => {
     sizes: data.sizes || [],
     colors: data.colors || [],
     stock: data.stock || 0,
+    rating: Number(data.rating || 5),
+    numReviews: data.num_reviews || 0,
+    reviews: [],
     category: data.categories || null,
     categoryId: data.category_id,
     isFeatured: data.is_featured,
@@ -111,7 +123,7 @@ export const supabaseCreateProduct = async (productData) => {
     name: productData.name,
     slug,
     description: productData.description,
-    category_id: productData.category,
+    category_id: productData.category || null,
     images: productData.images || [],
     price: Number(productData.price),
     discount_price: Number(productData.discountPrice || 0),
@@ -182,6 +194,13 @@ export const supabaseCreateCategory = async (name) => {
   return { _id: data.id, name: data.name, slug: data.slug };
 };
 
+export const supabaseDeleteCategory = async (id) => {
+  if (!supabase) throw new Error('Supabase is not configured yet');
+  const { error } = await supabase.from('categories').delete().eq('id', id);
+  if (error) throw error;
+  return true;
+};
+
 // ==========================================
 // ORDERS SERVICE (WhatsApp & Direct)
 // ==========================================
@@ -234,7 +253,14 @@ export const supabaseGetOrders = async () => {
 
   return data.map((o) => ({
     _id: o.id,
+    id: o.id,
     orderNumber: o.order_number,
+    order_number: o.order_number,
+    customer_name: o.customer_name,
+    customer_phone: o.customer_phone,
+    address: o.address,
+    city: o.city,
+    pincode: o.pincode,
     customer: {
       name: o.customer_name,
       phone: o.customer_phone,
@@ -250,12 +276,49 @@ export const supabaseGetOrders = async () => {
     },
     orderItems: o.items || [],
     totalPrice: Number(o.total_price),
+    total_price: Number(o.total_price),
     paymentMethod: o.payment_method,
     status: o.status,
     courierService: o.courier_service,
     trackingId: o.tracking_id,
     createdAt: o.created_at,
   }));
+};
+
+export const supabaseGetOrderById = async (idOrNumber) => {
+  if (!supabase) throw new Error('Supabase is not configured yet');
+  const cleanId = String(idOrNumber).replace(/^#/, '').trim();
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select('*')
+    .or(`order_number.ilike.${cleanId},id.eq.${cleanId.length === 36 ? cleanId : '00000000-0000-0000-0000-000000000000'}`)
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  return {
+    _id: data.order_number || data.id,
+    id: data.id,
+    orderNumber: data.order_number,
+    status: data.status,
+    paymentMethod: data.payment_method,
+    totalPrice: Number(data.total_price),
+    shippingAddress: {
+      name: data.customer_name,
+      phone: data.customer_phone,
+      address: data.address,
+      city: data.city,
+      state: data.state,
+      pincode: data.pincode,
+    },
+    orderItems: data.items || [],
+    courierService: data.courier_service,
+    trackingId: data.tracking_id,
+    createdAt: data.created_at,
+  };
 };
 
 export const supabaseUpdateOrderStatus = async (orderId, status, courier = '', trackingId = '') => {
@@ -315,7 +378,7 @@ export const supabaseUploadImage = async (file, bucket = 'products') => {
   const cleanExt = fileExt ? fileExt.toLowerCase() : 'jpg';
   const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${cleanExt}`;
 
-  const { data, error } = await supabase.storage
+  const { error } = await supabase.storage
     .from(bucket)
     .upload(fileName, file, {
       cacheControl: '3600',
@@ -349,7 +412,6 @@ export const uploadImageFile = async (file, bucket = 'products') => {
     }
   }
 
-  // Safe fallback to Data URL
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve({ url: reader.result, path: '' });
@@ -357,4 +419,3 @@ export const uploadImageFile = async (file, bucket = 'products') => {
     reader.readAsDataURL(file);
   });
 };
-

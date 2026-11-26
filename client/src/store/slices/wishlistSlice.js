@@ -1,26 +1,27 @@
-import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import api from '../../utils/api';
+import { createSlice } from '@reduxjs/toolkit';
 
-export const fetchWishlist = createAsyncThunk('wishlist/fetch', async (_, thunkAPI) => {
-  try {
-    const response = await api.get('/wishlist');
-    return response.data;
-  } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Failed to fetch wishlist');
-  }
-});
+const WISHLIST_STORAGE_KEY = 'bro_fusion_wishlist';
 
-export const toggleWishlist = createAsyncThunk('wishlist/toggle', async (productId, thunkAPI) => {
+const loadWishlistFromStorage = () => {
   try {
-    const response = await api.post(`/wishlist/toggle/${productId}`);
-    return response.data;
-  } catch (error) {
-    return thunkAPI.rejectWithValue(error.response?.data?.message || 'Failed to toggle wishlist');
+    const raw = localStorage.getItem(WISHLIST_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (err) {
+    console.error('Failed to load wishlist:', err);
+    return [];
   }
-});
+};
+
+const saveWishlistToStorage = (items) => {
+  try {
+    localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(items));
+  } catch (err) {
+    console.error('Failed to save wishlist:', err);
+  }
+};
 
 const initialState = {
-  items: [],
+  items: loadWishlistFromStorage(),
   loading: false,
   error: null,
 };
@@ -28,24 +29,26 @@ const initialState = {
 const wishlistSlice = createSlice({
   name: 'wishlist',
   initialState,
-  reducers: {},
-  extraReducers: (builder) => {
-    builder
-      .addCase(fetchWishlist.pending, (state) => {
-        state.loading = true;
-      })
-      .addCase(fetchWishlist.fulfilled, (state, action) => {
-        state.loading = false;
-        state.items = action.payload.wishlist || [];
-      })
-      .addCase(fetchWishlist.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      })
-      .addCase(toggleWishlist.fulfilled, (state, action) => {
-        state.items = action.payload.wishlist || [];
-      });
+  reducers: {
+    fetchWishlist: (state) => {
+      state.items = loadWishlistFromStorage();
+    },
+    toggleWishlistItem: (state, action) => {
+      const payload = action.payload;
+      const productId = typeof payload === 'string' ? payload : payload?._id || payload?.id;
+      if (!productId) return;
+
+      const exists = state.items.some((item) => (item._id || item.id) === productId);
+      if (exists) {
+        state.items = state.items.filter((item) => (item._id || item.id) !== productId);
+      } else if (typeof payload === 'object') {
+        state.items.push(payload);
+      }
+      saveWishlistToStorage(state.items);
+    },
   },
 });
 
+export const { fetchWishlist, toggleWishlistItem } = wishlistSlice.actions;
+export const toggleWishlist = toggleWishlistItem;
 export default wishlistSlice.reducer;
